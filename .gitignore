@@ -1,0 +1,18 @@
+# 备份与临时文件
+.backup-*/
+*.bak
+.*.pre-*
+.*.bg-*
+.app.pre-*
+data/.*.pre-*
+scripts/.*.pre-*
+__pycache__/
+*.pyc
+.DS_Store
+
+# 应用运行时状态（每次抓取都会变，不需要进历史）
+data/.auto-update-state.json
+data/predictions/*.json.tmp
+
+# 工具缓存
+/tmp/

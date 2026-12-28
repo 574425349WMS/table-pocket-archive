@@ -1,0 +1,328 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="theme-color" content="#eaf2e9">
+    <meta name="description" content="按目录、文档顺序查询和录入表格归档。">
+    <title>表格随身查</title>
+    <link rel="icon" href="./icon-192.png" type="image/png" sizes="192x192">
+    <link rel="apple-touch-icon" href="./icon-192.png">
+    <link rel="manifest" href="./manifest.webmanifest">
+    <link rel="stylesheet" href="./styles.css?v=315">
+    <script>
+      // 版本引导：BOOT_VERSION 变化时清掉旧 Service Worker 和缓存并刷新一次，保证第一刷就是新代码
+      // （升版本时与 styles.css / app.js 的 ?v=N、sw.js 的 CACHE_NAME 一起改）
+      (function () {
+        var BOOT_VERSION = "315";
+        window.APP_BOOT_VERSION = Number(BOOT_VERSION);   // v120 自愈比对用，任何分支都要先设
+        try {
+          if (window.localStorage.getItem("app-boot-version") === BOOT_VERSION) {
+            return;
+          }
+          window.localStorage.setItem("app-boot-version", BOOT_VERSION);
+          var tasks = [];
+          if (navigator.serviceWorker && navigator.serviceWorker.getRegistrations) {
+            tasks.push(navigator.serviceWorker.getRegistrations().then(function (registrations) {
+              return Promise.all(registrations.map(function (registration) {
+                return registration.unregister();
+              }));
+            }));
+          }
+          if (window.caches && caches.keys) {
+            tasks.push(caches.keys().then(function (keys) {
+              return Promise.all(keys.filter(function (key) {
+                return key.indexOf("table-archive-reader-") === 0;
+              }).map(function (key) {
+                return caches.delete(key);
+              }));
+            }));
+          }
+          if (tasks.length) {
+            Promise.all(tasks).then(function () {
+              window.location.reload();
+            });
+          }
+        } catch (error) {
+          // 本地存储不可用时按普通流程加载
+        }
+      })();
+    </script>
+    <!-- 云端回写 SDK：只负责把网页上的手工录入同步给维护端；加载失败不影响离线录入 -->
+    <script
+      src="https://cdn.jsdelivr.net/npm/@tencent-ai/workbuddy-cloud-sdk@0.1.4/lib/index.global.js"
+      integrity="sha384-6yxnkOdsYedUWX/Z+ulluqqMcfvl4EimVdKA7jFGD8P8a6yUWNPqK+du0PSKiGWJ"
+      crossorigin="anonymous"
+      defer
+    ></script>
+    <script src="./app.js?v=315" defer></script>
+  </head>
+  <body>
+    <header class="topbar">
+      <a class="brand" href="./" aria-label="表格随身查首页">
+        <span class="brand-mark" aria-hidden="true"></span>
+        <span class="brand-copy">
+          <strong>表格随身查</strong>
+          <span>一册在手，随时可查</span>
+        </span>
+      </a>
+      <label class="search-box" for="globalSearch">
+        <svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="10.8" cy="10.8" r="6.8"></circle><path d="m16 16 4.2 4.2"></path></svg>
+        <input id="globalSearch" type="search" placeholder="搜索文档、编号或表格内容" autocomplete="off">
+        <span class="search-hint">全库</span>
+      </label>
+      <div class="top-actions">
+        <!-- v310：缩放 / 全屏 / 备份 / 导入 / 恢复快照 全部收进右侧工具浮窗，顶栏只留一个入口 -->
+        <button class="button button-quiet tool-toggle" id="toolToggle" type="button" aria-expanded="false" aria-controls="toolPanel" title="打开工具浮窗（视图、备份、批量编号）">
+          <svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.88l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.88-.34 1.7 1.7 0 0 0-1 1.56V21a2 2 0 1 1-4 0v-.07a1.7 1.7 0 0 0-1-1.56 1.7 1.7 0 0 0-1.88.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.7 1.7 0 0 0 .34-1.88 1.7 1.7 0 0 0-1.56-1H3a2 2 0 1 1 0-4h.07A1.7 1.7 0 0 0 4.63 8.4a1.7 1.7 0 0 0-.34-1.88l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.7 1.7 0 0 0 1.88.34H9a1.7 1.7 0 0 0 1-1.56V3a2 2 0 1 1 4 0v.07a1.7 1.7 0 0 0 1 1.56 1.7 1.7 0 0 0 1.88-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.7 1.7 0 0 0-.34 1.88V9a1.7 1.7 0 0 0 1.56 1H21a2 2 0 1 1 0 4h-.07a1.7 1.7 0 0 0-1.56 1Z"></path></svg>
+          <span>工具</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- v83：目录浮窗的遮罩层，点击空白处收起目录 -->
+    <div id="sidebarBackdrop" class="sidebar-backdrop" hidden></div>
+
+    <div class="app-layout">
+      <!-- v83：归档目录改为悬浮面板，浮在页面之上；侧栏内「3D SSQ」按钮与页首右上「SD / SSQ」分区入口、翻页浮窗下方目录键同一开关 -->
+      <aside class="sidebar" id="sidebarPanel">
+        <div class="sidebar-head">
+          <button class="sidebar-toggle" id="sidebarToggle" type="button" aria-expanded="true" aria-controls="sidebarPanel" title="折叠归档目录（与页首右上 SD / SSQ 入口功能相同）">3D SSQ</button>
+          <span class="directory-count" id="directoryCount">—</span>
+        </div>
+        <div class="sidebar-caption">
+          <span class="eyebrow">ARCHIVE</span>
+          <strong>归档目录</strong>
+        </div>
+        <nav id="directory" class="directory" aria-label="归档目录"></nav>
+        <div class="sidebar-note">
+          <span class="privacy-dot" aria-hidden="true"></span>
+          <span>内容保存在本机浏览器，可用「备份 / 导入」迁移</span>
+        </div>
+      </aside>
+
+      <main class="main-content">
+        <div id="alertBanner" class="alert-banner" role="status" hidden>
+          <span id="alertText"></span>
+          <button id="alertAction" class="alert-action" type="button" hidden></button>
+        </div>
+        <section id="searchPanel" class="search-panel" aria-live="polite" hidden>
+          <div class="search-panel-heading">
+            <div>
+              <span class="eyebrow">SEARCH RESULTS</span>
+              <h1>查询结果</h1>
+            </div>
+            <span id="searchCount" class="result-count"></span>
+          </div>
+          <div id="searchResults" class="search-results"></div>
+        </section>
+
+        <article id="documentPage" class="document-page">
+          <div class="breadcrumb">
+            <span class="breadcrumb-dot" aria-hidden="true"></span>
+            <span id="currentCategory">正在读取归档</span>
+            <span class="breadcrumb-separator">/</span>
+            <span id="currentDocument">—</span>
+          </div>
+
+          <div class="document-heading">
+            <div class="document-heading-copy">
+              <div class="eyebrow">ARCHIVE DOCUMENT</div>
+              <h1 id="pageTitle">正在打开归档…</h1>
+              <p id="pageMeta" class="page-meta"></p>
+            </div>
+            <div class="document-actions">
+              <!-- v127：SD / SSQ 目录分区入口移出表格，落在页首右上；功能分离（各自打开对应分区）、设计一体（同一套样式） -->
+              <div class="section-jump" role="group" aria-label="归档目录分区入口">
+                <button class="section-jump-btn section-jump-btn--sd" id="dirSdBtn" type="button" title="打开福彩 3D 归档目录">
+                  <span class="section-jump-dot" aria-hidden="true"></span>SD
+                </button>
+                <button class="section-jump-btn section-jump-btn--ssq" id="dirSsqBtn" type="button" title="打开双色球归档目录">
+                  <span class="section-jump-dot" aria-hidden="true"></span>SSQ
+                </button>
+              </div>
+              <span id="syncChip" class="save-status sync-chip" role="status" title="数据最近一次自动同步的时间与结果"></span>
+              <span id="saveStatus" class="save-status" role="status">自动保存</span>
+            </div>
+          </div>
+
+          <section class="today-card" id="todayCard" aria-label="今日开奖号码">
+            <div class="today-head">
+              <span class="today-label">今日号码</span>
+              <span class="today-issue" id="todayIssue">—</span>
+              <button class="today-sync" id="todaySync" type="button" title="点击立即重新拉取最新数据">⟳ 立即更新</button>
+            </div>
+            <div class="today-digits-wrap">
+              <div class="today-digits" aria-live="polite">
+                <span class="today-digit"><em>百位</em><b id="todayHundred">—</b></span>
+                <span class="today-digit"><em>十位</em><b id="todayTen">—</b></span>
+                <span class="today-digit"><em>个位</em><b id="todayUnit">—</b></span>
+              </div>
+              <div class="today-testline" id="todayTestLine" hidden aria-label="本期试机号"></div>
+            </div>
+            <div class="today-extra">
+              <span id="todayNote">开奖号码数据源待接入</span>
+            </div>
+          </section>
+
+          <!-- v56：第 32 页起（S1–S10 导入页）显示双色球开奖号；前 31 页仍显示福彩 3D。
+               红球六位从左到右按 ABCDEF 与 123456 两套序号标注，两套写法等价。 -->
+          <section class="today-card ssq-card" id="ssqCard" aria-label="双色球开奖号码" hidden>
+            <div class="today-head">
+              <span class="today-label">双色球开奖号</span>
+              <span class="today-issue" id="ssqIssue">—</span>
+              <button class="today-sync" id="ssqSync" type="button" title="点击立即重新拉取双色球开奖号">⟳ 立即更新</button>
+            </div>
+            <div class="ssq-balls" id="ssqBalls" aria-live="polite"></div>
+            <div class="today-extra">
+              <span id="ssqNote">双色球开奖号数据源待接入</span>
+            </div>
+          </section>
+
+          <section class="table-card" aria-label="文档表格">
+            <div class="table-toolbar">
+              <div>
+                <strong id="tableTitle">归档内容</strong>
+                <span id="rowCount" class="row-count"></span>
+              </div>
+              <div class="table-toolbar-right">
+                <span class="table-hint" id="tableHint">直接点击任意单元格即可编辑，修改后自动保存</span>
+                <!-- v65：表格右上方翻页按钮（与底部翻页条同一套 openDocument 逻辑） -->
+                <div class="table-pager" role="group" aria-label="表格翻页">
+                  <button class="table-pager-arrow" id="tablePrevPage" type="button" aria-label="上一页" title="上一页">
+                    <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"></path></svg>
+                  </button>
+                  <span class="table-pager-position" id="tablePagerPosition" aria-live="polite">— / —</span>
+                  <button class="table-pager-arrow" id="tableNextPage" type="button" aria-label="下一页" title="下一页">
+                    <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"></path></svg>
+                  </button>
+                </div>
+                <button class="button button-quiet compact-toggle" id="compactToggle" type="button" aria-pressed="true" title="每页最多显示最新 25 行，空白行自动折叠；点击显示全部行">最新 25 行</button>
+              </div>
+            </div>
+            <div class="table-scroll" id="tableScroll" tabindex="0" aria-label="可横向滚动的表格">
+              <table id="dataTable">
+                <thead id="tableHead"></thead>
+                <tbody id="tableBody"></tbody>
+              </table>
+            </div>
+            <div class="table-footer">
+              <span id="compactNote">编号会在本页独立延续</span>
+              <button class="button button-quiet" id="addRowButton" type="button">新增一行</button>
+              <span class="table-footer-mark" aria-hidden="true">●</span>
+            </div>
+          </section>
+
+          <nav class="page-navigation" aria-label="文档翻页">
+            <button class="page-arrow" id="previousPage" type="button">
+              <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"></path></svg>
+              <span>上一页</span>
+            </button>
+            <label class="page-jump">
+              <span>第</span>
+              <input id="pageInput" type="number" min="1" value="1" inputmode="numeric" aria-label="跳转到第几页">
+              <span>页</span>
+              <span class="page-divider">/</span>
+              <span id="pageTotal">—</span>
+            </label>
+            <button class="page-arrow page-arrow-next" id="nextPage" type="button">
+              <span>下一页</span>
+              <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"></path></svg>
+            </button>
+          </nav>
+        </article>
+      </main>
+    </div>
+
+
+    <!-- v126 浮窗翻页器：页面中段左右各一个（左=上一页 / 右=下一页），
+         宽屏由 .main-content 让出边槽，不压表格数据 -->
+    <button class="float-pager float-pager--prev" id="floatPrevPage" type="button" aria-label="上一页" title="上一页（←）">
+      <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"></path></svg>
+      <span class="float-pager-label">上一页</span>
+    </button>
+    <button class="float-pager float-pager--next" id="floatNextPage" type="button" aria-label="下一页" title="下一页（→）">
+      <span class="float-pager-label">下一页</span>
+      <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"></path></svg>
+    </button>
+    <!-- v127：表格中段翻页键下方的简易目录键（与翻页器同一套浮窗设计） -->
+    <button class="float-pager float-pager--menu" id="floatDirectory" type="button" aria-label="归档目录" title="归档目录（SD / SSQ）">
+      <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"></path></svg>
+      <span class="float-pager-label">目录</span>
+    </button>
+
+    <!-- v128：常显页码徽标（手机 / 电脑都在），固定底部居中，翻到哪页随时可见 -->
+    <div class="float-page-badge" id="floatPageBadge" role="status" aria-live="polite">—</div>
+
+    <!-- v129：折叠操作浮窗。手动展开（点折叠条 / 搜索跳转）后出现在数据行下方，
+         点一次即手动收起，回到每页最多 25 行的日常视图 -->
+    <button class="float-collapse" id="floatCollapse" type="button" hidden aria-label="收起展开的行"></button>
+
+    <!-- v310：统一工具浮窗（右侧滑出，与目录浮窗同源风格）；低频功能收纳，主页面只留数字主体 -->
+    <div id="toolBackdrop" class="tool-backdrop" hidden></div>
+    <aside id="toolPanel" class="tool-panel" aria-label="常用工具" hidden>
+      <div class="tool-panel-head">
+        <div>
+          <span class="eyebrow">TOOLS</span>
+          <strong>常用工具</strong>
+        </div>
+        <button class="tool-panel-close" id="toolClose" type="button" aria-label="关闭工具浮窗" title="关闭">×</button>
+      </div>
+
+      <div class="tool-group">
+        <div class="tool-group-title">视图</div>
+        <div class="view-controls" role="group" aria-label="页面显示">
+          <button class="button button-quiet zoom-button" id="zoomOutButton" type="button" aria-label="缩小页面" title="缩小页面">−</button>
+          <button class="button button-quiet zoom-level" id="zoomResetButton" type="button" aria-label="恢复 100% 缩放" title="恢复默认缩放">100%</button>
+          <button class="button button-quiet zoom-button" id="zoomInButton" type="button" aria-label="放大页面" title="放大页面">+</button>
+          <button class="button button-quiet fullscreen-button" id="fullscreenButton" type="button" aria-label="进入全屏" title="进入全屏">
+            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5"></path></svg>
+            <span>全屏</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="tool-group">
+        <div class="tool-group-title">数据</div>
+        <div class="tool-group-actions">
+          <button class="button button-quiet" id="exportButton" type="button" title="下载一份可在其他设备导入的 JSON 备份">
+            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3v12m0 0 4-4m-4 4-4-4M5 17v3h14v-3"></path></svg>
+            <span>备份</span>
+          </button>
+          <button class="button button-quiet" id="importButton" type="button" title="从其他设备导入备份">
+            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 16V4m0 0L8 8m4-4 4 4M5 17v3h14v-3"></path></svg>
+            <span>导入</span>
+          </button>
+          <button class="button button-quiet" id="restoreSnapshotButton" type="button" title="把同步前自动快照里的数据合并回来（只增不删）">
+            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 2.6-6.4M3 4v5h5"></path></svg>
+            <span>恢复快照</span>
+          </button>
+          <input id="backupFile" type="file" accept="application/json,.json" hidden>
+        </div>
+      </div>
+
+      <div class="tool-group">
+        <div class="tool-group-title">批量编号</div>
+        <section class="numbering-panel" aria-label="批量自动编号">
+          <label class="numbering-input" for="startNumber">
+            <span>起始号码</span>
+            <input id="startNumber" type="number" min="0" step="1" inputmode="numeric" placeholder="输入起始号">
+          </label>
+          <button class="button button-quiet" id="numberingButton" type="button">全部自动编号</button>
+          <p>每页从相同起始号码编号，相同行号在各页一致；确认后会覆盖现有编号。</p>
+        </section>
+      </div>
+
+      <div class="tool-group tool-note">
+        <div class="tool-group-title">说明</div>
+        <p>页码按归档目录中的文档顺序排列；点击任意单元格即可编辑，修改后自动保存。</p>
+      </div>
+    </aside>
+
+    <div id="toast" class="toast" role="status" aria-live="polite"></div>
+    <div id="cellTip" class="cell-tip" role="tooltip" aria-hidden="true" hidden>
+      <span id="cellTipLabel" class="cell-tip-label"></span>
+      <span id="cellTipValue" class="cell-tip-value"></span>
+    </div>
+  </body>
+</html>

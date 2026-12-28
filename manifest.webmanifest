@@ -1,0 +1,35 @@
+{
+  "name": "表格随身查",
+  "short_name": "表格随身查",
+  "description": "按目录、文档顺序查询和录入表格归档",
+  "start_url": "./?sharecode=OHRRSK55CQ",
+  "scope": "./",
+  "display_override": [
+    "fullscreen",
+    "standalone"
+  ],
+  "display": "standalone",
+  "background_color": "#fbfaf7",
+  "theme_color": "#183c35",
+  "lang": "zh-CN",
+  "icons": [
+    {
+      "src": "./icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./icon-512.png",
+      "sizes": "192x192 512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}
